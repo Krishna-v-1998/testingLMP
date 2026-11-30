@@ -118,6 +118,10 @@ import { SubmissionSetupService }    from '../../src/services/SubmissionSetupSer
 import { Role }                      from '../../src/enums/role.enum';
 import { ExcelFixtureReader }        from '../../src/helpers/ExcelFixtureReader';
 import { MockPdfValidator }          from '../../src/utils/MockPdfValidator';
+import { SubmissionOverviewPage }    from '../../src/pages/SubmissionOverviewPage';
+import { QuotePage }                 from '../../src/pages/QuotePage';
+import { QuoteDetailsPage }          from '../../src/pages/QuoteDetailsPage';
+import { BuildersRiskPage }          from '../../src/pages/BuildersRiskPage';
 import type { SubmissionContext }    from '../../src/types/submission.types';
 import type { FixtureFormEntry }     from '../../src/helpers/ExcelFixtureReader';
 
@@ -157,6 +161,7 @@ interface FormGroup {
 
 let submissionCtx: SubmissionContext;
 let formGroups:    FormGroup[] = [];
+let quoteId:       string;          // created once in beforeAll, reused across tests
 
 // ── Core grouping helper ──────────────────────────────────────────────────────
 
@@ -265,17 +270,100 @@ function eyeIconFor(page: PW, label: string) {
     .last();
 }
 
-// ── Navigation helper ─────────────────────────────────────────────────────────
+// ── Navigation helpers ────────────────────────────────────────────────────────
 
-async function navigateToFormsTab(page: PW): Promise<void> {
-  await page.goto(submissionCtx.submissionUrl);
+/**
+ * Full first-time setup flow: creates a Quote and lands on the Forms tab.
+ *
+ * Call this ONCE in beforeAll.  It populates the module-level `quoteId` so
+ * that every subsequent test can skip straight to reopening the same quote.
+ *
+ * Steps:
+ *   1. createSubmission      — already done by SubmissionSetupService (see beforeAll)
+ *   2. clickExposuresAndQuotes
+ *   3. createQuote           — stores quoteId
+ *   4. openQuote
+ *   5. goToQuoteDetailsTab
+ *   6. addProduct            — TODO: wire in real product data
+ *   7. fillProductDetails    — TODO: fill BuildersRisk / coverage fields
+ *   8. click Forms tab
+ */
+async function setupQuoteAndNavigateToForms(page: PW): Promise<void> {
+  const overview     = new SubmissionOverviewPage(page);
+  const quotes       = new QuotePage(page);
+  const quoteDetails = new QuoteDetailsPage(page);
+  const buildersRisk = new BuildersRiskPage(page);
+
+  // ── Step 1: Navigate to submission ──────────────────────────────────────────
+  await overview.navigateByUrl(submissionCtx.submissionUrl);
+  await overview.waitForAnyDataLoaded();
+
+  // ── Step 2: Click Exposures & Quotes in the sidebar ─────────────────────────
+  await overview.clickExposuresAndQuotes();
+
+  // ── Step 3: Create a new Quote ──────────────────────────────────────────────
+  await quotes.goToQuoteTab();
+
+  // TODO: pass real QuoteData if createQuote() requires specific fields.
+  //       Extend with submissionCtx.formData?.products / subLob as needed.
+  quoteId = await quotes.createQuote({});
+
+  // ── Step 4: Open the newly created Quote ────────────────────────────────────
+  await quotes.openQuote(quoteId);
+
+  // ── Step 5: Navigate to Quote Details tab ───────────────────────────────────
+  await quoteDetails.goToQuoteDetailsTab();
+
+  // ── Step 6: Add product (placeholder — adapt to your QuoteDetailsPage API) ──
+  // TODO: replace with real product / sub-segment values from the submission.
+  //       Example:
+  //   const product    = submissionCtx.formData?.products?.[0] ?? 'Builders Risk';
+  //   const subSegment = submissionCtx.formData?.subLob         ?? 'Inland';
+  //   await quoteDetails.addProduct(product, subSegment);
+
+  // ── Step 7: Fill product-specific fields (placeholder) ──────────────────────
+  // TODO: fill BuildersRisk Exposure Information and Limits & Deductibles.
+  //       Example using BuildersRiskPage:
+  //   await buildersRisk.goToProductFields('quote');
+  //   await buildersRisk.fillExposureInformation({
+  //     hardCosts:  '1000000',
+  //     softCosts:  '100000',
+  //     // ... other fields from your test data
+  //   });
+  //   await buildersRisk.fillLimitsAndDeductibles({
+  //     amtOneOccurrenceLimit: '2000000',
+  //     // ...
+  //   });
+  //   await quoteDetails.save();
+
+  // ── Step 8: Click the Forms tab ─────────────────────────────────────────────
+  await quoteDetails.tabForms.click();
   await page.waitForLoadState('networkidle');
-  await page
-    .getByRole('tab', { name: /^forms$/i })
-    .or(page.locator('[class*="wizard"] [class*="tab"], [class*="step"]').filter({ hasText: /\bforms\b/i }))
-    .or(page.getByText('02').locator('..').filter({ hasText: /forms/i }))
-    .first()
-    .click();
+}
+
+/**
+ * Per-test navigation: reopens the existing Quote and goes straight to Forms.
+ *
+ * Call this in every test.beforeEach (after setupQuoteAndNavigateToForms has
+ * already run in beforeAll and populated `quoteId`).
+ */
+async function navigateToFormsTab(page: PW): Promise<void> {
+  const overview     = new SubmissionOverviewPage(page);
+  const quotes       = new QuotePage(page);
+  const quoteDetails = new QuoteDetailsPage(page);
+
+  // Return to the submission landing page
+  await overview.navigateByUrl(submissionCtx.submissionUrl);
+  await overview.waitForAnyDataLoaded();
+
+  // Open the Exposures & Quotes section
+  await overview.clickExposuresAndQuotes();
+
+  // Reopen the quote we created in beforeAll
+  await quotes.openQuote(quoteId);
+
+  // Click directly to the Forms tab (no need to revisit Quote Details)
+  await quoteDetails.tabForms.click();
   await page.waitForLoadState('networkidle');
 }
 
@@ -303,7 +391,7 @@ async function selectFormsetAndOptionals(page: PW, group: FormGroup): Promise<vo
 // ══════════════════════════════════════════════════════════════════════════════
 
 test.beforeAll(async ({ browser }) => {
-  // 1. Create or reuse submission context
+  // ── Step 1: Create or reuse submission context ───────────────────────────────
   submissionCtx = await SubmissionSetupService.createAndStoreContext(
     browser,
     ROLE,
@@ -313,7 +401,7 @@ test.beforeAll(async ({ browser }) => {
     `[forms-ui] Submission ${submissionCtx.submissionId} → ${submissionCtx.submissionUrl}`,
   );
 
-  // 2. Build form groups — Excel drives what gets tested
+  // ── Step 2: Build form groups — Excel drives what gets tested ─────────────────
   //    State from submission context is the ONLY filter applied here.
   const submissionState = submissionCtx.formData?.insured?.state;
   formGroups = await buildFormGroups(submissionState);
@@ -326,6 +414,17 @@ test.beforeAll(async ({ browser }) => {
       `  • [${g.transaction}] ${g.formset}` +
       ` — ${g.mandatory.length} mandatory, ${g.optional.length} optional`,
     );
+  }
+
+  // ── Steps 3–8: Navigate full flow and create Quote (once for all tests) ───────
+  //    clickExposuresAndQuotes → createQuote → Quote Details → Forms tab
+  //    quoteId is stored in module scope and reused by every test's beforeEach.
+  const page = await browser.newPage();
+  try {
+    await setupQuoteAndNavigateToForms(page);
+    console.log(`[forms-ui] Quote created → quoteId: ${quoteId}`);
+  } finally {
+    await page.close();
   }
 });
 
