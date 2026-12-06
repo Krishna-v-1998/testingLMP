@@ -1,0 +1,677 @@
+<title>Forms Spec Flow</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+
+<style>
+  :root {
+    --bg:        #0d1117;
+    --bg2:       #161b22;
+    --bg3:       #21262d;
+    --border:    #30363d;
+    --fg:        #e6edf3;
+    --fg2:       #8b949e;
+    --fg3:       #484f58;
+
+    --purple:    #a371f7;
+    --purple-bg: #1a1230;
+    --blue:      #58a6ff;
+    --blue-bg:   #0d1f36;
+    --teal:      #39d353;
+    --teal-bg:   #0d2318;
+    --amber:     #f0883e;
+    --amber-bg:  #2d1a0a;
+    --red:       #f85149;
+    --red-bg:    #2d0f0e;
+    --cyan:      #79c0ff;
+    --cyan-bg:   #0a2033;
+
+    --mono: 'JetBrains Mono', 'Cascadia Code', monospace;
+    --sans: 'Space Grotesk', system-ui, sans-serif;
+
+    color-scheme: dark;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg:        #f6f8fa;
+      --bg2:       #ffffff;
+      --bg3:       #f0f2f5;
+      --border:    #d0d7de;
+      --fg:        #1f2328;
+      --fg2:       #57606a;
+      --fg3:       #9198a1;
+      --purple:    #8250df;
+      --purple-bg: #f3eeff;
+      --blue:      #0969da;
+      --blue-bg:   #ddf4ff;
+      --teal:      #1a7f37;
+      --teal-bg:   #dcffe4;
+      --amber:     #bc4c00;
+      --amber-bg:  #fff8c5;
+      --red:       #cf222e;
+      --red-bg:    #ffebe9;
+      --cyan:      #0550ae;
+      --cyan-bg:   #ddf4ff;
+      color-scheme: light;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f8fa; --bg2: #ffffff; --bg3: #f0f2f5; --border: #d0d7de;
+    --fg: #1f2328; --fg2: #57606a; --fg3: #9198a1;
+    --purple: #8250df; --purple-bg: #f3eeff;
+    --blue: #0969da; --blue-bg: #ddf4ff;
+    --teal: #1a7f37; --teal-bg: #dcffe4;
+    --amber: #bc4c00; --amber-bg: #fff8c5;
+    --red: #cf222e; --red-bg: #ffebe9;
+    --cyan: #0550ae; --cyan-bg: #ddf4ff;
+    color-scheme: light;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--fg);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 2rem;
+    line-height: 1.5;
+  }
+
+  /* ── Page header ── */
+  .page-header {
+    text-align: center;
+    margin-bottom: 2.5rem;
+  }
+  .page-header h1 {
+    font-size: clamp(1.25rem, 3vw, 1.75rem);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+  }
+  .page-header .file-label {
+    display: inline-block;
+    margin-top: .4rem;
+    font-family: var(--mono);
+    font-size: .78rem;
+    color: var(--fg2);
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: .2rem .6rem;
+  }
+
+  /* ── Section title ── */
+  .section-title {
+    font-size: .7rem;
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--fg3);
+    margin-bottom: 1rem;
+  }
+
+  /* ── Data sources row ── */
+  .sources-row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+  }
+  .source-box {
+    flex: 1;
+    min-width: 160px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: .8rem 1rem;
+    background: var(--bg2);
+  }
+  .source-box .src-icon {
+    font-size: 1.3rem;
+    margin-bottom: .3rem;
+  }
+  .source-box .src-name {
+    font-family: var(--mono);
+    font-size: .78rem;
+    font-weight: 500;
+    color: var(--purple);
+  }
+  .source-box .src-desc {
+    font-size: .72rem;
+    color: var(--fg2);
+    margin-top: .2rem;
+    line-height: 1.4;
+  }
+
+  /* ── Arrow ── */
+  .arrow-down {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    color: var(--border);
+    font-size: 1.2rem;
+    margin: .3rem 0;
+  }
+
+  /* ── FormGroup visual ── */
+  .formgroup-box {
+    border: 1px solid var(--purple);
+    background: var(--purple-bg);
+    border-radius: 10px;
+    padding: .9rem 1rem;
+    margin-bottom: 1.2rem;
+  }
+  .formgroup-box .fg-title {
+    font-family: var(--mono);
+    font-size: .8rem;
+    color: var(--purple);
+    font-weight: 600;
+    margin-bottom: .5rem;
+  }
+  .fg-fields {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .fg-field {
+    font-family: var(--mono);
+    font-size: .7rem;
+    padding: .15rem .5rem;
+    border-radius: 4px;
+    background: var(--bg3);
+    color: var(--fg2);
+    border: 1px solid var(--border);
+  }
+  .fg-field.hl { color: var(--purple); border-color: var(--purple); background: var(--purple-bg); }
+
+  /* ── Main two-column layout ── */
+  .main-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 1.5rem;
+    align-items: start;
+  }
+  @media (max-width: 680px) {
+    .main-cols { grid-template-columns: 1fr; }
+  }
+
+  /* ── Phase box ── */
+  .phase {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--bg2);
+  }
+  .phase-header {
+    padding: .6rem 1rem;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+  }
+  .phase-header.once  { background: #1a1230; color: var(--purple); border-bottom: 1px solid #2d1a52; }
+  .phase-header.each  { background: #0d1f36; color: var(--blue);   border-bottom: 1px solid #0d2d52; }
+  .phase-body { padding: .8rem .9rem; }
+
+  /* ── Step list ── */
+  .steps { display: flex; flex-direction: column; gap: 6px; }
+  .step {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: .78rem;
+    line-height: 1.4;
+  }
+  .step-num {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: .65rem;
+    font-weight: 700;
+    margin-top: 1px;
+  }
+  .step-content { min-width: 0; }
+  .step-content code {
+    font-family: var(--mono);
+    font-size: .72rem;
+    padding: .05rem .3rem;
+    border-radius: 4px;
+  }
+  .step-content small {
+    display: block;
+    font-size: .68rem;
+    color: var(--fg2);
+    margin-top: 2px;
+  }
+
+  /* step colours */
+  .step.data   .step-num { background: var(--purple-bg); color: var(--purple); border: 1px solid var(--purple); }
+  .step.nav    .step-num { background: var(--blue-bg);   color: var(--blue);   border: 1px solid var(--blue);   }
+  .step.action .step-num { background: var(--cyan-bg);   color: var(--cyan);   border: 1px solid var(--cyan);   }
+  .step.todo   .step-num { background: var(--amber-bg);  color: var(--amber);  border: 1px solid var(--amber);  }
+  .step.key    .step-num { background: var(--teal-bg);   color: var(--teal);   border: 1px solid var(--teal);   }
+
+  .step.data   code { background: var(--purple-bg); color: var(--purple); }
+  .step.nav    code { background: var(--blue-bg);   color: var(--blue);   }
+  .step.action code { background: var(--cyan-bg);   color: var(--cyan);   }
+  .step.todo   code { background: var(--amber-bg);  color: var(--amber);  }
+  .step.key    code { background: var(--teal-bg);   color: var(--teal);   }
+
+  .divider {
+    border: none;
+    border-top: 1px dashed var(--border);
+    margin: 8px 0;
+  }
+
+  /* ── Stored state badges ── */
+  .stores {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .store-badge {
+    font-family: var(--mono);
+    font-size: .68rem;
+    padding: .2rem .55rem;
+    border-radius: 20px;
+    font-weight: 500;
+  }
+  .store-badge.purple { background: var(--purple-bg); color: var(--purple); border: 1px solid var(--purple); }
+  .store-badge.teal   { background: var(--teal-bg);   color: var(--teal);   border: 1px solid var(--teal);   }
+
+  /* ── Suites grid ── */
+  .suites {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: .5rem;
+  }
+  .suite {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--bg2);
+  }
+  .suite-header {
+    padding: .5rem .9rem;
+    font-size: .72rem;
+    font-weight: 700;
+    background: var(--teal-bg);
+    color: var(--teal);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+  }
+  .suite-num {
+    width: 18px; height: 18px;
+    border-radius: 4px;
+    background: var(--teal);
+    color: var(--bg);
+    font-size: .65rem;
+    font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .suite-body {
+    padding: .7rem .9rem;
+    font-size: .74rem;
+    color: var(--fg2);
+  }
+  .suite-body ul {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .suite-body li::before {
+    content: '→ ';
+    color: var(--teal);
+    font-weight: 600;
+  }
+
+  /* ── Legend ── */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: .7rem;
+    color: var(--fg2);
+  }
+  .legend-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  /* ── connector lines between columns ── */
+  .connector-row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 1rem;
+    color: var(--fg3);
+    font-size: .7rem;
+    margin: .4rem 0;
+  }
+
+  /* ── max width ── */
+  .wrap { max-width: 960px; margin: 0 auto; }
+</style>
+
+<div class="wrap">
+
+  <div class="page-header">
+    <h1>Forms UI Validation — How It Works</h1>
+    <span class="file-label">tests/forms/forms-ui-validation.spec.ts</span>
+  </div>
+
+  <!-- ══ DATA SOURCES ══ -->
+  <div class="section-title">Data Sources</div>
+  <div class="sources-row">
+    <div class="source-box">
+      <div class="src-icon">📊</div>
+      <div class="src-name">forms-fixture.xlsx</div>
+      <div class="src-desc">One row per form field. Columns: Transaction · Formset · Category · States Applicable · Lotus Form ID · Form Name · Field selector · Test data</div>
+    </div>
+    <div class="source-box">
+      <div class="src-icon">🔑</div>
+      <div class="src-name">storage-states/gbo.json</div>
+      <div class="src-desc">Saved browser auth cookies from prior login. Loaded into <code style="font-family:var(--mono);font-size:.7rem;color:var(--purple)">newContext()</code> so the page opens authenticated.</div>
+    </div>
+    <div class="source-box">
+      <div class="src-icon">🌐</div>
+      <div class="src-name">SubmissionSetupService</div>
+      <div class="src-desc">Creates or reuses a submission. Returns <code style="font-family:var(--mono);font-size:.7rem;color:var(--purple)">submissionCtx</code> with URL, ID, insured state.</div>
+    </div>
+  </div>
+
+  <div class="arrow-down">↓</div>
+
+  <!-- ══ FormGroup output ══ -->
+  <div class="formgroup-box">
+    <div class="fg-title">buildFormGroups() output — one entry per (Transaction × Formset)</div>
+    <div class="fg-fields">
+      <span class="fg-field hl">transaction: 'Quote'</span>
+      <span class="fg-field hl">formset: "Builder's Risk"</span>
+      <span class="fg-field">mandatory: FixtureFormEntry[]</span>
+      <span class="fg-field">optional: FixtureFormEntry[]</span>
+      <span class="fg-field" style="color:var(--fg3);">— filtered by insured state from submissionCtx —</span>
+    </div>
+  </div>
+
+  <div class="arrow-down">↓</div>
+
+  <!-- ══ BEFORE ALL / BEFORE EACH ══ -->
+  <div class="section-title">Execution Phases</div>
+  <div class="main-cols">
+
+    <!-- BEFORE ALL -->
+    <div class="phase">
+      <div class="phase-header once">
+        <span>⚡</span> beforeAll &nbsp;·&nbsp; runs once
+      </div>
+      <div class="phase-body">
+        <div class="steps">
+
+          <div class="step data">
+            <div class="step-num">1</div>
+            <div class="step-content">
+              <code>SubmissionSetupService.createAndStoreContext()</code>
+              <small>→ stores <strong>submissionCtx</strong> (URL · ID · state)</small>
+            </div>
+          </div>
+
+          <div class="step data">
+            <div class="step-num">2</div>
+            <div class="step-content">
+              <code>buildFormGroups(insuredState)</code>
+              <small>→ reads Excel, filters state, groups by tx × formset → <strong>formGroups[]</strong></small>
+            </div>
+          </div>
+
+          <div class="step data">
+            <div class="step-num">3</div>
+            <div class="step-content">
+              <code>browser.newContext({ storageState })</code>
+              <small>Loads <strong>storage-states/gbo.json</strong> → authenticated context</small>
+            </div>
+          </div>
+
+          <hr class="divider">
+
+          <div class="step nav">
+            <div class="step-num">4</div>
+            <div class="step-content">
+              <code>SubmissionOverviewPage.navigateByUrl()</code>
+              <small>Go to submission URL · waitForAnyDataLoaded()</small>
+            </div>
+          </div>
+
+          <div class="step nav">
+            <div class="step-num">5</div>
+            <div class="step-content">
+              <code>overview.clickExposuresAndQuotes()</code>
+              <small>Sidebar → Exposures &amp; Quotes section</small>
+            </div>
+          </div>
+
+          <div class="step action">
+            <div class="step-num">6</div>
+            <div class="step-content">
+              <code>quotes.goToQuoteTab()</code>
+              <small>Click the Quote tab</small>
+            </div>
+          </div>
+
+          <div class="step key">
+            <div class="step-num">7</div>
+            <div class="step-content">
+              <code>quotes.createQuote({})</code>
+              <small>→ <strong>quoteId</strong> ★ stored in module scope</small>
+            </div>
+          </div>
+
+          <div class="step action">
+            <div class="step-num">8</div>
+            <div class="step-content">
+              <code>quotes.openQuote(quoteId)</code>
+              <small>Open the newly created quote row</small>
+            </div>
+          </div>
+
+          <div class="step action">
+            <div class="step-num">9</div>
+            <div class="step-content">
+              <code>quoteDetails.goToQuoteDetailsTab()</code>
+              <small>Click Quote Details tab</small>
+            </div>
+          </div>
+
+          <div class="step todo">
+            <div class="step-num">10</div>
+            <div class="step-content">
+              <code>quoteDetails.addProduct()</code>
+              <small>TODO — wire in product + subSegment from submissionCtx</small>
+            </div>
+          </div>
+
+          <div class="step todo">
+            <div class="step-num">11</div>
+            <div class="step-content">
+              <code>buildersRisk.fillProductDetails()</code>
+              <small>TODO — Exposure Info + Limits &amp; Deductibles fields</small>
+            </div>
+          </div>
+
+          <div class="step key">
+            <div class="step-num">12</div>
+            <div class="step-content">
+              <code>quoteDetails.tabForms.click()</code>
+              <small>🏁 Land on Forms tab — ready for tests</small>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="stores">
+          <span class="store-badge purple">submissionCtx</span>
+          <span class="store-badge teal">quoteId ★</span>
+          <span class="store-badge purple">formGroups[]</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- BEFORE EACH -->
+    <div class="phase">
+      <div class="phase-header each">
+        <span>🔄</span> beforeEach &nbsp;·&nbsp; runs per test
+      </div>
+      <div class="phase-body">
+        <div class="steps">
+
+          <div class="step nav">
+            <div class="step-num">1</div>
+            <div class="step-content">
+              <code>overview.navigateByUrl(submissionCtx.submissionUrl)</code>
+              <small>Return to submission home · waitForAnyDataLoaded()</small>
+            </div>
+          </div>
+
+          <div class="step nav">
+            <div class="step-num">2</div>
+            <div class="step-content">
+              <code>overview.clickExposuresAndQuotes()</code>
+              <small>Open Exposures &amp; Quotes section</small>
+            </div>
+          </div>
+
+          <div class="step key">
+            <div class="step-num">3</div>
+            <div class="step-content">
+              <code>quotes.openQuote(quoteId)</code>
+              <small>Reuses <strong>quoteId ★</strong> from beforeAll — no new quote created</small>
+            </div>
+          </div>
+
+          <div class="step key">
+            <div class="step-num">4</div>
+            <div class="step-content">
+              <code>quoteDetails.tabForms.click()</code>
+              <small>🏁 Jump straight to Forms tab — skips Quote Details</small>
+            </div>
+          </div>
+
+        </div>
+
+        <div style="margin-top:1rem;padding:10px;border-radius:8px;background:var(--blue-bg);border:1px solid var(--blue);font-size:.72rem;color:var(--blue);">
+          <strong>Why no Quote Details?</strong><br>
+          The quote was fully set up in <code style="font-family:var(--mono);font-size:.68rem">beforeAll</code>. Each test only needs to re-open the same quote and navigate to the Forms tab — no need to re-enter coverage details every time.
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ══ SUITES ══ -->
+  <div class="section-title">4 Test Suites (all share formGroups from Excel)</div>
+  <div class="suites">
+
+    <div class="suite">
+      <div class="suite-header">
+        <span class="suite-num">1</span>
+        Form Set Radio Buttons
+      </div>
+      <div class="suite-body">
+        <ul>
+          <li>Every formset from Excel has a visible radio button</li>
+          <li>Selecting a radio marks it as checked</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="suite">
+      <div class="suite-header">
+        <span class="suite-num">2</span>
+        Mandatory Forms
+      </div>
+      <div class="suite-body">
+        <ul>
+          <li>Select formset radio</li>
+          <li>Each Mandatory form visible with correct display label</li>
+          <li>Checkbox is pre-checked in UI</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="suite">
+      <div class="suite-header">
+        <span class="suite-num">3</span>
+        Optional Forms
+      </div>
+      <div class="suite-body">
+        <ul>
+          <li>Each Optional form starts unchecked</li>
+          <li>Click checkbox → becomes checked</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="suite">
+      <div class="suite-header">
+        <span class="suite-num">4</span>
+        Form Fields Panel
+      </div>
+      <div class="suite-body">
+        <ul>
+          <li>"View Form Fields" opens the panel</li>
+          <li>Field labels match Excel fixture</li>
+          <li>Fill each field with Excel test data</li>
+          <li>Eye icon → PDF viewer opens</li>
+          <li>USE_MOCK_PDF: compare template vs preview PDF</li>
+        </ul>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ══ LEGEND ══ -->
+  <div class="legend">
+    <div class="legend-item">
+      <div class="legend-dot" style="background:var(--purple)"></div> Data / Excel driven
+    </div>
+    <div class="legend-item">
+      <div class="legend-dot" style="background:var(--blue)"></div> Page navigation
+    </div>
+    <div class="legend-item">
+      <div class="legend-dot" style="background:var(--cyan)"></div> POM action
+    </div>
+    <div class="legend-item">
+      <div class="legend-dot" style="background:var(--teal)"></div> Key shared state (quoteId · formGroups)
+    </div>
+    <div class="legend-item">
+      <div class="legend-dot" style="background:var(--amber)"></div> TODO placeholder
+    </div>
+  </div>
+
+</div>
