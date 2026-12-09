@@ -1,0 +1,111 @@
+/**
+ * forms.spec.ts — Forms page (step 02 Forms), driven by the Excel manifest.
+ *
+ * RUN:
+ *   npx playwright test tests/pages/forms.spec.ts --headed
+ *   npx playwright test tests/pages/forms.spec.ts --debug
+ *   npx playwright test tests/pages/forms.spec.ts -g "verifyMandatoryForms"
+ *   npx playwright show-report
+ *
+ * Change the values in TEST_CONFIG below — no environment variables needed.
+ */
+
+import { test, expect }              from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
+import { SubmissionSetupService }    from '../../src/services/SubmissionSetupService';
+import { SubmissionOverviewPage }    from '../../src/pages/SubmissionOverviewPage';
+import { QuotePage }                 from '../../src/pages/QuotePage';
+import { FormsPage }                 from '../../src/pages/FormsPage';
+import { Role }                      from '../../src/enums/role.enum';
+import type { SubmissionContext }    from '../../src/types/submission.types';
+import type { FormsetGroup }         from '../../src/types/forms.types';
+
+// ── CONFIG (edit here) ────────────────────────────────────────────────────────
+
+const TEST_CONFIG = {
+  role:         Role.GBO,
+  product:      'Construction',
+  subSegment:   "Contractor-Builder's Risk",
+  transaction:  'Quote' as 'Quote' | 'Binder' | 'Policy',
+  state:        'CA',                                  // filters Excel "States Applicable"
+  manifestFile: 'test-data/form-manifest.xlsx',
+  quoteId:      '',                                    // '' = create a new quote
+};
+
+// ── Shared state ──────────────────────────────────────────────────────────────
+
+let submissionCtx: SubmissionContext;
+let authCtx: BrowserContext;
+let page: Page;
+let formsPage: FormsPage;
+let groups: FormsetGroup[] = [];
+let quoteId = TEST_CONFIG.quoteId;
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ browser }) => {
+  submissionCtx = await SubmissionSetupService.createAndStoreContext(
+    browser, TEST_CONFIG.role, { label: 'forms-test', reuseExisting: true },
+  );
+  authCtx = await browser.newContext({
+    storageState: `storage-states/${TEST_CONFIG.role.toLowerCase()}.json`,
+  });
+  page      = await authCtx.newPage();
+  formsPage = new FormsPage(page, TEST_CONFIG.manifestFile);
+
+  // Form details (name, id, category, fields…) from Excel, filtered by state
+  groups = await formsPage.loadFormsetGroups(
+    TEST_CONFIG.product, TEST_CONFIG.subSegment, TEST_CONFIG.transaction, TEST_CONFIG.state,
+  );
+});
+
+test.afterAll(async () => { await authCtx?.close(); });
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test.describe('Forms page', () => {
+
+  test('Excel has forms for the configured product / sub-segment / state', () => {
+    expect(groups.length, 'No formsets in Excel — check TEST_CONFIG values vs Excel').toBeGreaterThan(0);
+    for (const g of groups) {
+      console.log(`[forms] ${g.formsetName}: ${g.mandatoryForms.length} mandatory, ${g.optionalForms.length} optional`);
+    }
+  });
+
+  test('gotoFormsTab', async () => {
+    const overview = new SubmissionOverviewPage(page);
+    const quotes   = new QuotePage(page);
+
+    await overview.navigateByUrl(submissionCtx.submissionUrl);
+    await overview.waitForAnyDataLoaded();
+    await overview.clickExposuresAndQuotes();
+    await quotes.goToQuoteTab();
+    if (!quoteId) quoteId = await quotes.createQuote({});
+    await quotes.openQuote(quoteId);
+
+    await formsPage.gotoFormsTab();
+  });
+
+  test('verifyMandatoryForms', async () => {
+    for (const g of groups) {
+      await formsPage.selectFormset(g.formsetName);
+      await formsPage.verifyMandatoryForms([g]);
+    }
+  });
+
+  test('verifyOptionalForms', async () => {
+    for (const g of groups) {
+      await formsPage.selectFormset(g.formsetName);
+      await formsPage.verifyOptionalForms([g]);
+    }
+  });
+
+  test('verifyFormFields', async ({}, testInfo) => {
+    for (const g of groups) {
+      await formsPage.selectFormset(g.formsetName);
+      await formsPage.selectAllOptionalForms();
+      await formsPage.clickViewFormFields();
+      await formsPage.verifyFormFields([g], testInfo);
+    }
+  });
+});
