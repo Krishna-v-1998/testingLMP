@@ -1,252 +1,33 @@
-/**
- * FormsPage.ts
- *
- * Page Object for step "02 Forms" of General Quote Information.
- *
- *  Mandatory Forms            (Excel Category = Mandatory)
- *  Optional Forms - <formset> (Excel Category = Optional)  [Select All] [View Form Fields]
- *  Form Fields panel (after View Form Fields):
- *      left  = "Forms" list (click a form)      right = "Form Fields: <form>" fields
- *
- * All form details (Form Name, Form ID, Category, Fields, Field IDs, States)
- * come from the Excel manifest via FormManifestReader → FormsetGroup[].
- * Displayed label in the UI = "<Lotus Notes Form ID> - <Form Name>".
- *
- * Public API: gotoFormsTab · loadFormsetGroups · selectFormset ·
- *             verifyMandatoryForms · verifyOptionalForms ·
- *             clickViewFormFields · verifyFormFields
- */
+        const headingFor = (text: string) => this.formFieldsPanel
+          .getByText(new RegExp(`Form Fields:\\s*${flexRegex(text).source}`, 'i')).first()
+          .waitFor({ state: 'visible', timeout: 4_000 }).then(() => true, () => false);
+        const idOnly = form.label.split(' - ')[0];          // heading may truncate the long name
+        const opened = (await headingFor(form.label)) || (idOnly !== form.label && (await headingFor(idOnly)));
 
-import { type Locator, type TestInfo, expect } from '@playwright/test';
-import { BasePage }                            from './base/BasePage';
-import { getManifestReader }                   from '../helpers/FormManifestReader';
-import type { FormsetGroup, Transaction }      from '../types/forms.types';
-
-// ── Text helpers ──────────────────────────────────────────────────────────────
-
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * Case-insensitive regex that tolerates extra whitespace and straight/curly
- * apostrophes, so "Builder's" matches "Builder’s".
- */
-function flex(text: string, exact = false): RegExp {
-  const body = escapeRegex(text.trim())
-    .replace(/\s+/g, '\\s+')
-    .replace(/['’]/g, "['’]");
-  return new RegExp(exact ? `^\\s*${body}\\s*$` : body, 'i');
-}
-
-// ── FormsPage ─────────────────────────────────────────────────────────────────
-
-export class FormsPage extends BasePage {
-
-  constructor(
-    page: ConstructorParameters<typeof BasePage>[0],
-    private readonly manifestPath?: string,
-  ) {
-    super(page);
-  }
-
-  // ══ Excel ═════════════════════════════════════════════════════════════════
-
-  /** Reads Excel and returns formsets filtered by product/sub-segment/transaction/state. */
-  async loadFormsetGroups(
-    product:     string,
-    subSegment:  string,
-    transaction: Transaction,
-    state?:      string,
-  ): Promise<FormsetGroup[]> {
-    if (!this.manifestPath) {
-      throw new Error('FormsPage: pass the Excel path: new FormsPage(page, manifestPath)');
-    }
-    return getManifestReader(this.manifestPath)
-      .getFormsetGroups(product, subSegment, transaction, state);
-  }
-
-  // ══ 1. gotoFormsTab ═══════════════════════════════════════════════════════
-
-  /** Clicks the "02 Forms" step (not "Forms Preview" / "Forms Management"). */
-  async gotoFormsTab(): Promise<void> {
-    this.log('Opening Forms step');
-    const tab = this.page
-      .getByRole('tab',    { name: /^\s*(0?2\s*)?forms\s*$/i })
-      .or(this.page.getByRole('button', { name: /^\s*(0?2\s*)?forms\s*$/i }))
-      .or(this.page.getByText(/^\s*forms\s*$/i))
-      .first();
-    await tab.click();
-    // The Form Sets radio group is the first thing rendered on this step
-    await expect(this.page.getByRole('radio').first(), 'Forms step did not load')
-      .toBeVisible({ timeout: 20_000 });
-  }
-
-  // ══ Form Sets ═════════════════════════════════════════════════════════════
-
-  async selectFormset(formsetName: string): Promise<void> {
-    this.log(`Selecting formset "${formsetName}"`);
-    const radio = this.page.getByRole('radio', { name: flex(formsetName) }).first();
-    await radio.check();
-    await expect(this.mandatoryFormsSection, 'Mandatory Forms section did not render')
-      .toBeVisible({ timeout: 15_000 });
-  }
-
-  // ══ Sections ══════════════════════════════════════════════════════════════
-  // Each section is "the largest container that holds its own heading but not
-  // the other section's heading", so a form that is in BOTH lists is checked
-  // only in the list we mean.
-
-  private get mandatoryHeading(): Locator { return this.page.getByText(/^\s*Mandatory Forms\s*$/i); }
-  private get optionalHeading():  Locator { return this.page.getByText(/^\s*Optional Forms/i); }
-
-  get mandatoryFormsSection(): Locator {
-    return this.page.locator('section, fieldset, div')
-      .filter({ has: this.mandatoryHeading })
-      .filter({ hasNot: this.optionalHeading })
-      .first();
-  }
-
-  get optionalFormsSection(): Locator {
-    return this.page.locator('section, fieldset, div')
-      .filter({ has: this.optionalHeading })
-      .filter({ hasNot: this.mandatoryHeading })
-      .first();
-  }
-
-  // ══ 2. verifyMandatoryForms ═══════════════════════════════════════════════
-
-  /**
-   * Every form with Category = Mandatory in Excel must be listed in the
-   * "Mandatory Forms" section. All missing forms are reported together.
-   */
-  async verifyMandatoryForms(groups: FormsetGroup[]): Promise<void> {
-    for (const g of groups) {
-      await this.verifyListed('Mandatory', this.mandatoryFormsSection,
-        g.mandatoryForms.map(f => f.displayLabel || f.formName), g.formsetName);
-    }
-  }
-
-  // ══ 3. verifyOptionalForms ════════════════════════════════════════════════
-
-  /** Every form with Category = Optional in Excel must be listed in "Optional Forms". */
-  async verifyOptionalForms(groups: FormsetGroup[]): Promise<void> {
-    for (const g of groups) {
-      await this.verifyListed('Optional', this.optionalFormsSection,
-        g.optionalForms.map(f => f.displayLabel || f.formName), g.formsetName);
-    }
-  }
-
-  private async verifyListed(
-    kind: 'Mandatory' | 'Optional', section: Locator, labels: string[], formset: string,
-  ): Promise<void> {
-    this.log(`${kind} forms for "${formset}": ${labels.length} expected`);
-    const missing: string[] = [];
-
-    for (const label of labels) {
-      const visible = await section.getByText(flex(label)).first()
-        .waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false);
-      this.log(`  ${visible ? '✓' : '✗'} ${label}`);
-      if (!visible) missing.push(label);
-    }
-
-    expect(
-      missing,
-      `${kind} forms in Excel but not shown in UI for formset "${formset}":\n  ` + missing.join('\n  '),
-    ).toEqual([]);
-  }
-
-  // ══ View Form Fields ══════════════════════════════════════════════════════
-
-  /** Optional: ticks "Select All" so every optional form appears in the Form Fields list. */
-  async selectAllOptionalForms(): Promise<void> {
-    const box = this.optionalFormsSection.getByRole('checkbox', { name: /select all/i }).first();
-    await box.check();
-  }
-
-  async clickViewFormFields(): Promise<void> {
-    this.log('Clicking "View Form Fields"');
-    await this.page.getByRole('button', { name: /view form fields/i }).first().click();
-    await expect(this.formFieldsPanel, 'Form Fields panel did not open')
-      .toBeVisible({ timeout: 15_000 });
-  }
-
-  /** Smallest container holding both the "Form Fields" and "Forms" headings. */
-  get formFieldsPanel(): Locator {
-    return this.page.locator('div, section')
-      .filter({ has: this.page.getByText(/^\s*Form Fields\s*$/i) })
-      .filter({ has: this.page.getByText(/^\s*Forms\s*$/i) })
-      .last();
-  }
-
-  // ══ 4. verifyFormFields ═══════════════════════════════════════════════════
-
-  /**
-   * For every form in Excel: click it in the left "Forms" list, then check each
-   * Excel field label is shown on the right and read its value.
-   * Everything missing is collected and reported in one failure.
-   *
-   * @returns { formName: { fieldLabel: value } }
-   */
-  async verifyFormFields(
-    groups: FormsetGroup[], testInfo?: TestInfo,
-  ): Promise<Record<string, Record<string, string>>> {
-    const values:  Record<string, Record<string, string>> = {};
-    const problems: string[] = [];
-    const panel = this.formFieldsPanel;
-
-    for (const g of groups) {
-      for (const form of [...g.mandatoryForms, ...g.optionalForms]) {
-        const label = form.displayLabel || form.formName;
-        values[form.formName] ??= {};
-
-        // click the form in the left list
-        const item = panel.getByText(flex(label)).first();
-        if (!(await item.isVisible().catch(() => false))) {
-          problems.push(`FORM NOT IN LIST: ${label}`);
+        if (!opened) {
+          const msg = `[${formset}] ${form.label} (Excel row ${form.excelRows.join(',')}) — clicked in the Forms list but its "Form Fields: …" details did not open`;
+          report.formsNotOpened.push(msg);
+          this.warn(`  ✗ ${msg}`);
+          for (const f of form.fields) {
+            report.unverifiedFields.push(`[${formset}] ${form.label} › ${f.label} (Excel row ${f.excelRow ?? '?'}) — form did not open`);
+          }
           continue;
         }
-        await item.click();
-        await panel.getByText(new RegExp('Form Fields:\\s*' + flex(label).source, 'i')).first()
-          .waitFor({ state: 'visible', timeout: 5_000 }).catch(() => this.page.waitForTimeout(500));
+        this.log(`  ✓ Clicked and opened: ${form.label}`);
 
-        this.log(`${label}: ${form.fields.length} field(s)`);
 
-        for (const field of form.fields) {
-          const fieldLabel = panel.getByText(
-            new RegExp(`^\\s*${flex(field.fieldLabel).source}\\s*\\*?\\s*:?\\s*$`, 'i'),
-          ).first();
 
-          if (!(await fieldLabel.isVisible().catch(() => false))) {
-            problems.push(`FIELD NOT SHOWN: ${label} › ${field.fieldLabel}`);
-            continue;
-          }
-          values[form.formName][field.fieldLabel] =
-            await this.readValue(field.fieldId, field.fieldType, fieldLabel);
-        }
-      }
-    }
+      ...report.formsNotOpened,
 
-    if (testInfo) {
-      const lines = Object.entries(values).flatMap(([f, fs]) =>
-        [`\n${f}`, ...Object.entries(fs).map(([k, v]) => `  ${k}: ${v || '(empty)'}`)]);
-      await testInfo.attach('form-field-values', { body: lines.join('\n'), contentType: 'text/plain' });
-    }
 
-    expect(problems, `Form/field mismatches vs Excel:\n  ` + problems.join('\n  ')).toEqual([]);
-    return values;
-  }
 
-  /** Value by Excel Field ID if it resolves, otherwise the input right after the label. */
-  private async readValue(fieldId: string, fieldType: string, label: Locator): Promise<string> {
-    try {
-      let el = fieldId ? this.page.locator(fieldId).first() : label
-        .locator('xpath=following::*[self::input or self::select or self::textarea][1]');
-      if (fieldId && (await el.count()) === 0) {
-        el = label.locator('xpath=following::*[self::input or self::select or self::textarea][1]');
-      }
-      if (fieldType.toLowerCase() === 'checkbox') return (await el.isChecked()) ? 'Yes' : 'No';
-      return await el.inputValue().catch(async () => ((await el.textContent()) ?? '').trim());
-    } catch {
-      return '';
-    }
-  }
-}
+      report.formsNotInFormsList.length   + report.formsNotOpened.length +
+      report.missingFields.length         + report.missingFormsets.length;
+
+      '',
+      list('3b. FORMS IN THE LIST THAT DID NOT OPEN WHEN CLICKED', report.formsNotOpened),
+
+
+
+      list('5. FORMS PRESENT IN EXCEL BUT NOT FOUND IN UI (1 + 2 + 3 + 3b)', formsNotFound),
+      '',
