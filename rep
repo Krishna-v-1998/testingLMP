@@ -1,0 +1,287 @@
+async getSelectedState(fallback?: string, stateLocator?: Locator): Promise<string> {
+    const toCode = (raw: string): string => {
+      const m = raw.trim().match(/^([A-Za-z]{2})(?:\b|\s*[-–:])/);
+      return m ? m[1].toUpperCase() : '';
+    };
+
+    const candidates: Locator[] = [
+      ...(stateLocator ? [stateLocator] : []),
+      this.page.getByLabel(/^\s*(insured\s*)?state\s*\*?\s*$/i),
+      this.page.locator(
+        'xpath=//*[normalize-space(text())="State" or normalize-space(text())="Insured State" or normalize-space(text())="State *"]' +
+        '/following::*[self::input or self::select or @role="combobox"][1]',
+      ),
+    ];
+
+    for (const candidate of candidates) {
+      const el = candidate.first();
+      if ((await el.count().catch(() => 0)) === 0) continue;
+      const raw = (await el.inputValue().catch(() => '')) || ((await el.textContent().catch(() => '')) ?? '');
+      const code = toCode(raw);
+      if (code) {
+        this.log(`Selected state read from UI: "${raw.trim()}" → ${code}`);
+        return code;
+      }
+    }
+
+    if (fallback) {
+      const code = toCode(fallback) || fallback.trim().toUpperCase();
+      this.warn(`Selected state not found in the UI — using fallback "${fallback}" → ${code}`);
+      return code;
+    }
+    throw new Error(
+      'FormsPage.getSelectedState(): State not found in the UI and no fallback supplied. ' +
+      'Pass a stateLocator or a fallback state.',
+    );
+  }
+
+  /**
+   * Excel rows that apply to the selected State (single, pipe list, or All),
+   * for the given Product / Sub-Segment / Transaction.  Logs every distinct form
+   * with the Category exactly as read from Excel, so a wrong category is visible.
+   */
+  async loadApplicableRows(
+    product:     string,
+    subSegment:  string,
+    transaction: Transaction,
+    state:       string,
+  ): Promise<FormManifestRow[]> {
+    if (!this.manifestPath) {
+      throw new Error('FormsPage.loadApplicableRows(): pass the Excel path to new FormsPage(page, manifestPath).');
+    }
+    const rows = await getManifestReader(this.manifestPath)
+      .getApplicableRows(product, subSegment, transaction, state);
+
+    const forms = this.buildExcelForms(rows);
+    this.log(
+      `Excel: ${rows.length} row(s) apply to state ${state} → ${forms.length} distinct form(s)\n` +
+      forms.map(f =>
+        `  [${f.formset}] ${f.category.toUpperCase().padEnd(9)} ${f.label}  ` +
+        `(Excel row ${f.excelRows.join(',')}; Category in Excel="${f.categoryRaw}"; ${f.fields.length} field(s))`,
+      ).join('\n'),
+    );
+    return rows;
+  }
+
+  /** Many rows → distinct forms (key = formset + category + form label). */
+  private buildExcelForms(rows: FormManifestRow[]): ExcelForm[] {
+    const forms = new Map<string, ExcelForm>();
+
+    for (const r of rows) {
+      const id    = (r.lotusNotesFormId || '').trim();
+      const name  = (r.formName || '').trim();
+      if (!id && !name) continue;                       // not a form row
+      const label = id && name ? `${id} - ${name}` : (id || name);
+      const key   = `${r.formset}||${r.category}||${label.toLowerCase()}`;
+
+      let form = forms.get(key);
+      if (!form) {
+        form = {
+          formset: r.formset, category: r.category, categoryRaw: r.categoryRaw ?? r.category,
+          label, excelRows: [], fields: [],
+        };
+        forms.set(key, form);
+      }
+      if (r.excelRow) form.excelRows.push(r.excelRow);
+
+      const fieldLabel = (r.fieldLabel || '').trim();
+      if (
+        fieldLabel && r.fieldType !== 'statement' &&
+        !form.fields.some(f => f.label.toLowerCase() === fieldLabel.toLowerCase())
+      ) {
+        form.fields.push({ label: fieldLabel, excelRow: r.excelRow });
+      }
+    }
+    return Array.from(forms.values());
+  }
+
+  private async isListed(section: Locator, label: string, timeout = 4_000): Promise<boolean> {
+    return section.getByText(flexRegex(label)).first()
+      .waitFor({ state: 'visible', timeout }).then(() => true, () => false);
+  }
+
+  /** Clicks View Form Fields and waits for the panel (re-clicks once if it toggled closed). */
+  private async openFormFieldsPanel(): Promise<boolean> {
+    const opened = () => this.formFieldsPanel
+      .waitFor({ state: 'visible', timeout: 6_000 }).then(() => true, () => false);
+
+    await this.viewFormFieldsButton.click();
+    if (await opened()) return true;
+    await this.viewFormFieldsButton.click();
+    return opened();
+  }
+
+  /**
+   * Validates EVERY applicable Excel row against the UI and returns a
+   * consolidated report. Never stops at the first miss.
+   *
+   * @param rows            from loadApplicableRows()
+   * @param testInfo        optional — attaches the report to the test
+   * @param failOnMismatch  fail the test at the END if anything is missing (default true)
+   */
+  async reconcileFormsWithUi(
+    rows:            FormManifestRow[],
+    testInfo?:       TestInfo,
+    failOnMismatch = true,
+  ): Promise<ReconciliationReport> {
+
+    const report: ReconciliationReport = {
+      state: '', rowsEvaluated: rows.length, formsChecked: 0, formsWithoutFields: 0, fieldsChecked: 0,
+      missingMandatoryForms: [], missingOptionalForms: [], formsNotInFormsList: [],
+      missingFields: [], unverifiedFields: [], unrecognisedCategoryRows: [],
+      text: '', totalIssues: 0,
+    };
+
+    // Category values that are neither Mandatory nor Optional (reported, not guessed)
+    for (const r of rows) {
+      if (!/^\s*(mandatory|optional)\s*$/i.test(r.categoryRaw ?? r.category)) {
+        report.unrecognisedCategoryRows.push(
+          `Excel row ${r.excelRow ?? '?'}: Category="${r.categoryRaw ?? ''}" (treated as Optional)`,
+        );
+      }
+    }
+
+    const forms    = this.buildExcelForms(rows);
+    const formsets = Array.from(new Set(forms.map(f => f.formset)));
+
+    for (const formset of formsets) {
+      this.log(`══ Reconciling formset "${formset}" ══`);
+      await this.selectFormset(formset);
+      const formsetForms = forms.filter(f => f.formset === formset);
+
+      // ── Phase 1: each form must be in the section of ITS OWN category ─────
+      const present: ExcelForm[] = [];
+
+      for (const form of formsetForms) {
+        report.formsChecked++;
+        const isMandatory = form.category === 'Mandatory';
+        const section     = isMandatory ? this.mandatoryFormsSection : this.optionalFormsSection;
+        const sectionName = isMandatory ? 'Mandatory' : 'Optional';
+
+        if (await this.isListed(section, form.label)) {
+          present.push(form);
+          this.log(`  ✓ ${sectionName} form present in ${sectionName} Forms: ${form.label}`);
+          continue;
+        }
+
+        // Helpful hint when the form exists, but in the OTHER section
+        const otherSection = isMandatory ? this.optionalFormsSection : this.mandatoryFormsSection;
+        const inOther = await this.isListed(otherSection, form.label, 1_500);
+
+        const msg =
+          `[${formset}] ${form.label} (Excel row ${form.excelRows.join(',')}, Category="${form.categoryRaw}")` +
+          (inOther
+            ? ` — NOT in ${sectionName} Forms, but IS in ${isMandatory ? 'Optional' : 'Mandatory'} Forms: check the Category in Excel`
+            : ` — NOT found in ${sectionName} Forms`);
+        (isMandatory ? report.missingMandatoryForms : report.missingOptionalForms).push(msg);
+        this.warn(`  ✗ ${msg}`);
+
+        // Fields can only be validated once the form is found in the right section
+        for (const f of form.fields) {
+          report.unverifiedFields.push(`[${formset}] ${form.label} › ${f.label} (Excel row ${f.excelRow ?? '?'}) — form not found in ${sectionName} Forms`);
+        }
+      }
+
+      // ── Phase 2: fields, only for forms found above that HAVE fields ──────
+      const withFields = present.filter(f => f.fields.length > 0);
+      report.formsWithoutFields += present.length - withFields.length;   // presence-only forms
+      if (withFields.length === 0) continue;
+
+      if (withFields.some(f => f.category === 'Optional')) {
+        await this.selectAllOptionalForms();
+      }
+
+      if (!(await this.openFormFieldsPanel())) {
+        for (const form of withFields) {
+          report.formsNotInFormsList.push(`[${formset}] ${form.label} — "Form Fields" panel did not open`);
+          for (const f of form.fields) {
+            report.unverifiedFields.push(`[${formset}] ${form.label} › ${f.label} (Excel row ${f.excelRow ?? '?'}) — Form Fields panel did not open`);
+          }
+        }
+        continue;
+      }
+
+      for (const form of withFields) {
+        const item = this.formFieldsPanel.getByText(flexRegex(form.label)).first();
+        const listed = await item.waitFor({ state: 'visible', timeout: 4_000 }).then(() => true, () => false);
+
+        if (!listed) {
+          const msg = `[${formset}] ${form.label} (Excel row ${form.excelRows.join(',')}) has ${form.fields.length} field(s) in Excel but is NOT in the Forms list`;
+          report.formsNotInFormsList.push(msg);
+          this.warn(`  ✗ ${msg}`);
+          for (const f of form.fields) {
+            report.unverifiedFields.push(`[${formset}] ${form.label} › ${f.label} (Excel row ${f.excelRow ?? '?'}) — form not in Forms list`);
+          }
+          continue;
+        }
+
+        await item.click();
+        await this.waitForFieldPanelHeading(form.label);
+
+        for (const field of form.fields) {
+          report.fieldsChecked++;
+          const fieldLabel = this.fieldDetailsPanel.getByText(
+            new RegExp(`^\\s*${flexRegex(field.label).source}\\s*\\*?\\s*:?\\s*$`, 'i'),
+          ).first();
+          const found = await fieldLabel.waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false);
+
+          if (found) {
+            this.log(`  ✓ Field present: ${form.label} › ${field.label}`);
+          } else {
+            const msg = `[${formset}] ${form.label} › ${field.label} (Excel row ${field.excelRow ?? '?'})`;
+            report.missingFields.push(msg);
+            this.warn(`  ✗ Field NOT found: ${msg}`);
+          }
+        }
+      }
+    }
+
+    // ── Consolidated report ──────────────────────────────────────────────────
+    const list = (title: string, items: string[]) =>
+      `${title} (${items.length})\n` + (items.length ? items.map(i => `   ✗ ${i}`).join('\n') : '   none');
+
+    const formsNotFound = [
+      ...report.missingMandatoryForms, ...report.missingOptionalForms, ...report.formsNotInFormsList,
+    ];
+    const fieldsNotFound = [...report.missingFields, ...report.unverifiedFields];
+
+    report.totalIssues =
+      report.missingMandatoryForms.length + report.missingOptionalForms.length +
+      report.formsNotInFormsList.length   + report.missingFields.length;
+
+    report.text = [
+      '════════ EXCEL ⇄ UI RECONCILIATION REPORT ════════',
+      `Excel rows evaluated : ${report.rowsEvaluated}`,
+      `Distinct forms       : ${report.formsChecked}  (${report.formsWithoutFields} presence-only: no fields in Excel)`,
+      `Fields checked       : ${report.fieldsChecked}`,
+      '',
+      list('1. MISSING MANDATORY FORMS (Excel Category = Mandatory, not in Mandatory Forms)', report.missingMandatoryForms),
+      '',
+      list('2. MISSING OPTIONAL FORMS (Excel Category = Optional, not in Optional Forms)', report.missingOptionalForms),
+      '',
+      list('3. FORMS WITH FIELDS NOT SHOWN IN THE "FORMS" LIST (View Form Fields)', report.formsNotInFormsList),
+      '',
+      list('4. MISSING FIELDS (form found, field not shown under it)', report.missingFields),
+      '',
+      list('5. FORMS PRESENT IN EXCEL BUT NOT FOUND IN UI (1 + 2 + 3)', formsNotFound),
+      '',
+      list('6. FIELDS PRESENT IN EXCEL BUT NOT FOUND IN UI (4 + fields that could not be checked)', fieldsNotFound),
+      ...(report.unrecognisedCategoryRows.length
+        ? ['', list('WARNING: ROWS WITH UNRECOGNISED CATEGORY', report.unrecognisedCategoryRows)]
+        : []),
+      '',
+      report.totalIssues === 0 ? 'RESULT: PASS — Excel and UI match' : `RESULT: FAIL — ${report.totalIssues} discrepancy(ies)`,
+      '═══════════════════════════════════════════════════',
+    ].join('\n');
+
+    this.log('\n' + report.text);
+    if (testInfo) {
+      await testInfo.attach('forms-reconciliation-report', { body: report.text, contentType: 'text/plain' });
+    }
+
+    if (failOnMismatch) {
+      expect(report.totalIssues, report.text).toBe(0);
+    }
+    return report;
+  }
+}
