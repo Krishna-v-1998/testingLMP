@@ -830,29 +830,60 @@ export class FormsPage extends BasePage {
    * name: of all visible matches, the left-most one is the list entry.
    */
   private async findFormInList(label: string, timeout = 8_000): Promise<Locator | null> {
+    const norm = (t: string) => t.toLowerCase().replace(/[\u2018\u2019\u2032`]/g, "'")
+      .replace(/[\u2013\u2014]/g, '-').replace(/[^a-z0-9]+/g, ' ').trim();
+    const full = norm(label);
+    const idPart = norm(label.split(' - ')[0]);
     const re = flexRegex(label);
     const deadline = Date.now() + timeout;
 
+    // Smallest visible element inside the list whose text contains `key`
+    const pick = async (container: Locator, key: string): Promise<Locator | null> => {
+      const els = container.locator('button, a, li, [role="button"], [role="option"], [role="listitem"], label, span, p, div');
+      const n = Math.min(await els.count(), 400);
+      let best: Locator | null = null;
+      let bestLen = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < n; i++) {
+        const el = els.nth(i);
+        const text = norm(await el.innerText({ timeout: 500 }).catch(() => ''));
+        if (!text || !text.includes(key) || text.length >= bestLen) continue;
+        if (!(await el.isVisible().catch(() => false))) continue;
+        best = el; bestLen = text.length;
+      }
+      return best;
+    };
+
     do {
-      if ((await this.formsListContainer.count()) > 0) {
-        // Entries are "<Lotus Notes Form Id> - <Form Name>" clickable items: try buttons first
-        for (const candidates of [
-          this.formsListContainer.getByRole('button', { name: re }),
-          this.formsListContainer.getByText(re),
-        ]) {
-          const n = await candidates.count();
-          for (let i = 0; i < n; i++) {
-            if (await candidates.nth(i).isVisible().catch(() => false)) return candidates.nth(i);
-          }
+      const container = this.formsListContainer.first();
+      if ((await container.count()) > 0) {
+        const byFull = await pick(container, full);
+        if (byFull) return byFull;
+        // Fallback: the list may show only the form ID, or a shortened name
+        if (idPart) {
+          const byId = await pick(container, idPart);
+          if (byId) { this.warn(`  (matched "${label}" in the Forms list by form ID only)`); return byId; }
         }
       } else {
-        // Container id not on the page: fall back to a position-based search
         const found = await this.findBelowPanelTop(re, 1_000);
         if (found) return found;
       }
-      await this.page.waitForTimeout(250);
+      await this.page.waitForTimeout(300);
     } while (Date.now() < deadline);
     return null;
+  }
+
+  /** Logs/attaches what the Forms list really contains (text + HTML) to diagnose a failed lookup. */
+  private async dumpFormsList(tag: string): Promise<void> {
+    try {
+      const c = this.formsListContainer.first();
+      const present = (await c.count()) > 0;
+      this.warn(`    Forms list container #form-group-panelDynamicButtons present: ${present}, visible: ${present && await c.isVisible().catch(() => false)}`);
+      if (!present) return;
+      const text = (await c.innerText({ timeout: 2_000 }).catch(() => '')).replace(/\s+/g, ' ').trim();
+      this.warn(`    Container text: ${text.slice(0, 600) || '(empty)'}`);
+      const html = await c.evaluate(el => el.outerHTML).catch(() => '');
+      await test.info().attach(`forms-list-html-${tag}.html`, { body: html.slice(0, 20000) || '(no html)', contentType: 'text/plain' });
+    } catch { /* outside a test */ }
   }
 
   /** The Forms list shown after "View Form Fields": "<Lotus Notes Form Id> - <Form Name>" entries. */
@@ -1104,6 +1135,7 @@ export class FormsPage extends BasePage {
           try {   // one screenshot per formset to show what the list looked like
             if (!shotTaken) {
               shotTaken = true;
+              await this.dumpFormsList(formset);
               await test.info().attach(`forms-list-${formset}.png`, { body: await this.page.screenshot(), contentType: 'image/png' });
             }
           } catch { /* outside a test */ }
