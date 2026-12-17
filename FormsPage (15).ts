@@ -62,7 +62,7 @@
  *  }
  */
 
-import { type Locator, expect, type TestInfo } from '@playwright/test';
+import { type Locator, type Frame, type Page, expect, test, type TestInfo } from '@playwright/test';
 import { BasePage }                             from './base/BasePage';
 import { getManifestReader }                    from '../helpers/FormManifestReader';
 import type { Category, FormEntry, FormManifestRow, FormsetGroup, Transaction } from '../types/forms.types';
@@ -128,7 +128,8 @@ export interface ReconciliationReport {
 /** One control discovered in the right-hand section of the opened form. */
 interface UiField {
   label:    string;
-  kind:     FieldKind;
+  /** 'unknown' = only the field NAME is shown as text (no input control, so no type / editability) */
+  kind:     FieldKind | 'unknown';
   disabled: boolean;
   readOnly: boolean;
   control:  Locator;
@@ -1245,7 +1246,7 @@ export class FormsPage extends BasePage {
     const bounds = await this.rightSectionBounds();
     const args = { minX: bounds ? bounds.minX : null, minY: bounds ? bounds.minY : null };
 
-    const scan = () => this.page.evaluate(({ minX, minY }) => {
+    const scanFn = ({ minX, minY }: { minX: number | null; minY: number | null }) => {
       document.querySelectorAll('[data-fp-idx]').forEach(n => n.removeAttribute('data-fp-idx'));
       const clean = (t: string | null | undefined) =>
         (t || '').replace(/\s+/g, ' ').replace(/\s*[*:]\s*$/, '').trim();
@@ -1340,20 +1341,99 @@ export class FormsPage extends BasePage {
         idx++;
       }
       return { fields: out, unlabelled };
-    }, args);
+    };
+
+    // Text-only scan: used when the section shows field NAMES as plain text (no input controls)
+    const textFn = ({ minX, minY }: { minX: number | null; minY: number | null }) => {
+      document.querySelectorAll('[data-fp-idx]').forEach(n => n.removeAttribute('data-fp-idx'));
+      const clean = (t: string | null | undefined) =>
+        (t || '').replace(/\s+/g, ' ').replace(/\s*[*:]\s*$/, '').trim();
+      const skipTags = new Set(['script', 'style', 'noscript', 'svg', 'path', 'option', 'button', 'head', 'title']);
+      const seen = new Set<string>();
+      const res: Array<{ idx: number; label: string }> = [];
+      let idx = 0;
+      for (const e of Array.from(document.querySelectorAll('body *')) as HTMLElement[]) {
+        if (skipTags.has(e.tagName.toLowerCase())) continue;
+        const own = Array.from(e.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent || '').join(' ');
+        const t = clean(own);
+        if (!t || t.length > 120) continue;
+        if (/^form fields\s*:?/i.test(t)) continue;
+        const rect = e.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const cs = window.getComputedStyle(e);
+        if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+        if (minX !== null && minY !== null && (rect.left < minX || rect.top <= minY + 4)) continue;
+        if (seen.has(t.toLowerCase())) continue;
+        seen.add(t.toLowerCase());
+        e.setAttribute('data-fp-idx', String(idx));
+        res.push({ idx, label: t });
+        idx++;
+      }
+      return res;
+    };
 
     // the form's fields may render a moment after the heading appears
-    let result = await scan();
-    for (let i = 0; i < 6 && result.fields.length === 0; i++) {
-      await this.page.waitForTimeout(500);
-      result = await scan();
+    const runOn = async (target: Page | Frame, a: { minX: number | null; minY: number | null }) => {
+      let r = await target.evaluate(scanFn, a);
+      for (let i = 0; i < 6 && r.fields.length === 0; i++) {
+        await this.page.waitForTimeout(500);
+        r = await target.evaluate(scanFn, a);
+      }
+      return r;
+    };
+
+    let target: Page | Frame = this.page;
+    let result = await runOn(this.page, args);
+
+    // fields rendered inside an iframe? (no position filter there: the frame has its own coordinates)
+    if (result.fields.length === 0) {
+      for (const fr of this.page.frames()) {
+        if (fr === this.page.mainFrame()) continue;
+        const r = await fr.evaluate(scanFn, { minX: null, minY: null }).catch(() => null);
+        if (r && r.fields.length > 0) { result = r; target = fr; this.log(`    (fields found inside an iframe: ${fr.url().slice(0, 100)})`); break; }
+      }
     }
     if (result.unlabelled > 0) this.log(`    (${result.unlabelled} control(s) without a recognisable label were ignored)`);
 
-    return result.fields.map(f => ({
-      label: f.label, kind: f.kind as FieldKind, disabled: f.disabled, readOnly: f.readOnly,
-      control: this.page.locator(`[data-fp-idx="${f.idx}"]`).first(),
+    if (result.fields.length > 0) {
+      return result.fields.map(f => ({
+        label: f.label, kind: f.kind as FieldKind, disabled: f.disabled, readOnly: f.readOnly,
+        control: target.locator(`[data-fp-idx="${f.idx}"]`).first(),
+      }));
+    }
+
+    // no input controls at all → the section lists the field NAMES as text
+    const texts = await this.page.evaluate(textFn, args).catch(() => [] as Array<{ idx: number; label: string }>);
+    if (texts.length > 0) {
+      this.log(`    (no input controls in the right section: field names read as plain text — ${texts.length} item(s))`);
+    }
+    return texts.map(t => ({
+      label: t.label, kind: 'unknown' as const, disabled: false, readOnly: false,
+      control: this.page.locator(`[data-fp-idx="${t.idx}"]`).first(),
     }));
+  }
+
+  /** What the right-hand section really contains: text lines + HTML + screenshot (for diagnosing). */
+  private async dumpRightSection(tag: string): Promise<void> {
+    try {
+      const heading = this.page.getByText(/^\s*Form Fields\s*:/i).first();
+      const box = await heading.boundingBox().catch(() => null);
+      this.warn(`    Right section diagnostics for "${tag}": heading visible=${!!box}, frames=${this.page.frames().length}`);
+      const html = await heading.evaluate((el: Element) => {
+        let p: Element = el;
+        for (let i = 0; i < 3 && p.parentElement; i++) p = p.parentElement;      // the panel around the heading
+        return p.outerHTML;
+      }).catch(() => '');
+      const text = await heading.evaluate((el: Element) => {
+        let p: Element = el;
+        for (let i = 0; i < 3 && p.parentElement; i++) p = p.parentElement;
+        return (p as HTMLElement).innerText || '';
+      }).catch(() => '');
+      this.warn(`    Visible text near the heading: ${text.replace(/\s+/g, ' ').trim().slice(0, 700) || '(none)'}`);
+      const safe = tag.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 40);
+      await test.info().attach(`form-fields-html-${safe}.html`, { body: html.slice(0, 40000) || '(no html)', contentType: 'text/plain' });
+      await test.info().attach(`form-fields-${safe}.png`, { body: await this.page.screenshot(), contentType: 'image/png' });
+    } catch { /* outside a test, or page closed */ }
   }
 
   /**
@@ -1378,8 +1458,10 @@ export class FormsPage extends BasePage {
     } catch (err) {
       this.warn(`    ⚠ Field discovery failed (${String(err).split('\n')[0]}) — falling back to label search per Excel field`);
     }
+    const textOnly = ui.length > 0 && ui.every(u => u.kind === 'unknown');
     this.log(`  A. Fields shown in the right section for "${form.label}" (${ui.length}): ` +
       (ui.length ? ui.map(u => `${u.label} [${u.kind}${u.disabled || u.readOnly ? ', not editable' : ''}]`).join(' | ') : '(none detected)'));
+    if (ui.length === 0) this.warn('    ⚠ Nothing detected in the right section — see the diagnostics below');
 
     // ── B. compare with Excel ───────────────────────────────────────────────
     type Planned = {
@@ -1396,8 +1478,9 @@ export class FormsPage extends BasePage {
       let hit = ui.find(u => !matched.has(u) && norm(u.label) === key);
       if (hit) matched.add(hit);
 
-      let control: Locator | null = hit ? hit.control : null;
-      let kind: FieldKind | null = hit ? hit.kind : null;
+      const displayOnly = !!hit && hit.kind === 'unknown';
+      let control: Locator | null = hit && !displayOnly ? hit.control : null;
+      let kind: FieldKind | null = hit && !displayOnly ? (hit.kind as FieldKind) : null;
       let disabled = hit ? hit.disabled : false;
       let readOnly = hit ? hit.readOnly : false;
 
@@ -1421,7 +1504,9 @@ export class FormsPage extends BasePage {
 
       let typeOk = true;
       const expected = this.canonicalType(field.type);
-      if (!control || !kind) {
+      if (displayOnly) {
+        this.log(`    – ${field.label}: the UI shows the field name only (no input control) — type check and data entry skipped`);
+      } else if (!control || !kind) {
         if (field.mapping) {
           this.log(`    – ${field.label}: pre-populated display field (no input control) — type check skipped`);
         } else {
@@ -1446,13 +1531,17 @@ export class FormsPage extends BasePage {
     }
 
     // ── C. unexpected fields ────────────────────────────────────────────────
-    for (const u of ui.filter(x => !matched.has(x))) {
+    if (textOnly) {
+      this.log('    (unexpected-field detection skipped: the section shows names as plain text, so headings and notes cannot be told apart from fields)');
+    }
+    for (const u of ui.filter(x => !matched.has(x) && x.kind !== 'unknown')) {
       const msg = `[${formset}] ${form.label} › UI field "${u.label}" (${u.kind}) — shown in the UI but not defined in Excel; no data entered`;
       report.unexpectedFields.push(msg);
       this.warn(`    ✗ Unexpected field: ${msg}`);
     }
     this.log(`  B/C. ${form.fields.length - missingHere}/${form.fields.length} Excel field(s) found, ` +
-             `${plan.filter(p => !p.typeOk).length} type problem(s), ${ui.length - matched.size} unexpected UI field(s)`);
+             `${plan.filter(p => !p.typeOk).length} type problem(s), ${textOnly ? 0 : ui.length - matched.size} unexpected UI field(s)`);
+    if (ui.length === 0 || textOnly || missingHere > 0) await this.dumpRightSection(form.label);
 
     // ── D. populate (only now) ──────────────────────────────────────────────
     for (const p of plan) {
